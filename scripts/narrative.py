@@ -28,6 +28,11 @@ predictions, because a missed subscriber is costlier than an extra call. The thr
 **Realistic setting: no `duration`.** `duration` (length of the call in seconds) is only known **after** the call, and a 0-second call
 always means "no". The dataset description says it should be discarded if the intention is a realistic predictive model.
 It is used only in EDA and in one experiment that measures how much it would inflate the scores (target leakage).
+
+**Data source.** The data come from the *Bank Marketing* dataset of the UCI Machine Learning Repository (version
+`bank-additional-full`: calls of a Portuguese bank from May 2008 to November 2010), introduced in S. Moro, P. Cortez and P. Rita,
+"A Data-Driven Approach to Predict the Success of Bank Telemarketing", *Decision Support Systems* 62 (2014), 22-31,
+doi:10.1016/j.dss.2014.03.001. The course file adds a `balance` column that is not part of that UCI version.
 '''
 
 NARRATIVE['quick_checks'] = r'''
@@ -277,6 +282,30 @@ the decision threshold**, which is done below. SMOTE adds runtime and synthetic 
 Class weighting stays in the hyperparameter searches (`class_weight` for LR and RF, `scale_pos_weight` for XGBoost), so the data decides.
 '''
 
+NARRATIVE['fe_ablation'] = r'''
+**Result: the engineered features do not improve the score.**
+
+| Pipeline | Logistic Regression PR-AUC | XGBoost PR-AUC |
+|---|---|---|
+| raw columns only | 0.447 | 0.430 |
+| + `prev_contacted` (replaces `pdays`) | 0.447 | 0.434 |
+| + clipping and log transforms | 0.446 | 0.430 |
+| + `age_group` (= final pipeline) | 0.446 | 0.428 |
+
+All differences are far below the fold-to-fold standard deviation (0.009-0.014). The reason is that each engineered feature repeats
+information that the models already get from other columns:
+* **`prev_contacted`**: `poutcome = success` occurs only when `pdays < 999` (see the crosstab in the EDA), and the standardised raw
+  `pdays` already splits into two clusters (999 vs. 0-27), so even the linear model effectively sees a binary flag.
+* **Clipping and log of `campaign` and `balance`**: both features are weak (correlation with the target -0.07 and 0.03), so the shape
+  of their distribution hardly matters; tree models are insensitive to monotone transforms anyway.
+* **`age_group`**: the U-shaped age effect is already captured by the one-hot `job` levels `student` and `retired`.
+
+**Decision.** The engineered features are kept because they make the model easier to read (`prev_contacted` is a clear yes/no feature
+in SHAP instead of a distance from the code 999) and safer on new data (capped values cannot dominate the linear model), not because
+they improve accuracy. In this project the gains come from hyperparameter tuning and from the choice of the decision threshold. This
+agrees with the error analysis below: the missing signal is information that is not in the data at all.
+'''
+
 NARRATIVE['tuning_plan'] = r'''
 All three model families are tuned, each with PR-AUC as the objective and the full pipeline inside the search
 (so preprocessing is re-fitted in every fold):
@@ -482,6 +511,8 @@ NARRATIVE['takeaways'] = r'''
 * `age_group` bins added (U-shaped age effect that a linear model cannot learn from raw age).
 * `'unknown'` kept as its own category (its subscription rate differs from the known levels).
 * One-hot encoding, median/mode imputation and scaling, all fitted inside the pipeline on training folds only, to avoid leakage.
+* **Effect, measured in Experiment 4:** none on the score (Logistic Regression 0.447 -> 0.446, XGBoost 0.430 -> 0.428 PR-AUC), because the
+  same information is already present in other columns (`poutcome`, `job`). The features are kept for interpretability and robustness.
 
 **3. Which model performed best, and why**
 

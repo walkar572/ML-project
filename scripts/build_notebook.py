@@ -181,6 +181,14 @@ def load_raw_data(path: str) -> pd.DataFrame:
     return data.loc[:, ~data.columns.str.startswith('Unnamed')]   # drop a stray index column, if any
 
 
+if not os.path.exists(DATA_PATH):
+    try:
+        from google.colab import files   # running in Colab: ask for the file instead of failing
+    except ImportError:
+        raise FileNotFoundError(f'{DATA_PATH} not found: put it next to this notebook') from None
+    print(f'{DATA_PATH} is not in the Colab session yet - please upload it:')
+    DATA_PATH = next(iter(files.upload()))
+
 df_raw = load_raw_data(DATA_PATH)
 print(f'Shape: {df_raw.shape[0]:,} rows x {df_raw.shape[1]} columns')
 df_raw.head()
@@ -547,24 +555,37 @@ class QuantileClipper(BaseEstimator, TransformerMixin):
         return X
 
 
-def add_features(X: pd.DataFrame) -> pd.DataFrame:
-    """Stateless feature engineering (no fitted statistics, so no leakage)."""
+def add_features(X: pd.DataFrame, prev_flag=True, log_transforms=True, age_groups=True) -> pd.DataFrame:
+    """
+    Stateless feature engineering (no fitted statistics, so no leakage).
+    The switches exist only for the feature-engineering experiment; the defaults are the final pipeline.
+    """
     X = X.copy()
-    # pdays = 999 is a sentinel for "never contacted before", not a number of days
-    X['prev_contacted'] = np.where(X['pdays'].isna(), np.nan,
-                                   (X['pdays'] != PDAYS_NOT_CONTACTED).astype(float))
-    # number of calls in this campaign is right-skewed -> log scale (after clipping)
-    X['campaign_log'] = np.log1p(X['campaign'])
-    # balance: long right tail and negative values (overdraft) -> signed log (after clipping), keeps the sign
-    X['balance_log'] = np.sign(X['balance']) * np.log1p(X['balance'].abs())
-    # non-linear age effect seen in EDA: students (<=25) and retirees (>60) subscribe much more
-    X['age_group'] = pd.cut(X['age'], bins=AGE_BINS, labels=AGE_LABELS).astype(object)
-    return X.drop(columns=['pdays', 'campaign', 'balance'])
+    drop = []
+    if prev_flag:
+        # pdays = 999 is a sentinel for "never contacted before", not a number of days
+        X['prev_contacted'] = np.where(X['pdays'].isna(), np.nan,
+                                       (X['pdays'] != PDAYS_NOT_CONTACTED).astype(float))
+        drop.append('pdays')
+    if log_transforms:
+        # number of calls in this campaign is right-skewed -> log scale (after clipping)
+        X['campaign_log'] = np.log1p(X['campaign'])
+        # balance: long right tail and negative values (overdraft) -> signed log (after clipping), keeps the sign
+        X['balance_log'] = np.sign(X['balance']) * np.log1p(X['balance'].abs())
+        drop += ['campaign', 'balance']
+    if age_groups:
+        # non-linear age effect seen in EDA: students (<=25) and retirees (>60) subscribe much more
+        X['age_group'] = pd.cut(X['age'], bins=AGE_BINS, labels=AGE_LABELS).astype(object)
+    return X.drop(columns=drop)
 
 
-_engineered = add_features(X_train.head(100))
-NUM_FEATURES = [c for c in _engineered.columns if pd.api.types.is_numeric_dtype(_engineered[c])]
-CAT_FEATURES = [c for c in _engineered.columns if c not in NUM_FEATURES]
+def split_feature_types(X: pd.DataFrame) -> tuple[list, list]:
+    """Numeric and categorical column names of a (feature-engineered) frame."""
+    numeric = [c for c in X.columns if pd.api.types.is_numeric_dtype(X[c])]
+    return numeric, [c for c in X.columns if c not in numeric]
+
+
+NUM_FEATURES, CAT_FEATURES = split_feature_types(add_features(X_train.head(100)))
 print(f'Numeric features ({len(NUM_FEATURES)}): {NUM_FEATURES}')
 print(f'Categorical features ({len(CAT_FEATURES)}): {CAT_FEATURES}')
 '''
@@ -580,16 +601,22 @@ def build_preprocessor(num_features, cat_features) -> ColumnTransformer:
                              verbose_feature_names_out=False)
 
 
-def make_model_pipeline(model, num_features=None, cat_features=None, smote=False) -> ImbPipeline:
+def make_model_pipeline(model, num_features=None, cat_features=None, smote=False, clip=True,
+                        **feature_switches) -> ImbPipeline:
     """
     Full pipeline: clip outliers -> engineer features -> preprocess -> (optional SMOTE) -> model.
     Every fitted step is re-fitted inside each CV fold, so validation folds never leak into training.
     The SAME pipeline is used for every model -> fair comparison.
+    `clip` and `feature_switches` (see add_features) are changed only in the feature-engineering experiment.
     """
-    steps = [
-        ('clip', QuantileClipper(columns=('campaign', 'balance'), upper_quantile=0.99)),
-        ('features', FunctionTransformer(add_features)),
-        ('prep', build_preprocessor(num_features or NUM_FEATURES, cat_features or CAT_FEATURES)),
+    if feature_switches:
+        default_num, default_cat = split_feature_types(add_features(X_train.head(100), **feature_switches))
+    else:
+        default_num, default_cat = NUM_FEATURES, CAT_FEATURES
+    steps = [('clip', QuantileClipper(columns=('campaign', 'balance'), upper_quantile=0.99))] if clip else []
+    steps += [
+        ('features', FunctionTransformer(add_features, kw_args=feature_switches or None)),
+        ('prep', build_preprocessor(num_features or default_num, cat_features or default_cat)),
     ]
     if smote:
         steps.append(('smote', SMOTE(random_state=SEED)))   # resamples the training folds only
@@ -687,6 +714,22 @@ imbalance_variants = {
         LogisticRegression(max_iter=2000, random_state=SEED), smote=True),
 }
 results_table([cross_validate_model(name, pipe, X_train, y_train) for name, pipe in imbalance_variants.items()])
+'''
+
+FE_ABLATION = r'''
+# Does the feature engineering help? Steps are added one by one; same CV folds and models as in Experiment 2.
+FE_STEPS = {
+    'raw columns only': dict(clip=False, prev_flag=False, log_transforms=False, age_groups=False),
+    '+ prev_contacted (replaces pdays)': dict(clip=False, prev_flag=True, log_transforms=False, age_groups=False),
+    '+ clipping and log transforms': dict(clip=True, prev_flag=True, log_transforms=True, age_groups=False),
+    '+ age_group (= final pipeline)': dict(clip=True, prev_flag=True, log_transforms=True, age_groups=True),
+}
+ablation_rows = []
+for model_name in ['Logistic Regression', 'XGBoost']:
+    for step, options in FE_STEPS.items():
+        pipe = make_model_pipeline(get_base_models()[model_name], **options)
+        ablation_rows.append(cross_validate_model(f'{model_name} | {step}', pipe, X_train, y_train))
+results_table(ablation_rows)[['pr_auc', 'roc_auc']]
 '''
 
 # ----------------------------------------------------------------------------
@@ -1159,6 +1202,7 @@ def build(output_path: str):
         md('### Experiment 1 - target leakage from `duration`'), code(LEAKAGE_EXPERIMENT), md(n['leakage_result']),
         md('### Experiment 2 - baseline and three untuned model families'), code(BASE_MODELS), md(n['base_results']),
         md('### Experiment 3 - handling class imbalance'), code(IMBALANCE), md(n['imbalance_result']),
+        md('### Experiment 4 - does the feature engineering help?'), code(FE_ABLATION), md(n['fe_ablation']),
         t(27), md(n['tuning_plan']), code(TUNE_LR), code(TUNE_RF), code(TUNE_XGB), md(n['tuning_params']),
         md('### Tuned vs. untuned models (same 5 CV folds)'), code(TUNED_COMPARISON), md(n['tuned_comparison']),
         md('### Decision threshold'), md(n['threshold_intro']), code(THRESHOLD),
