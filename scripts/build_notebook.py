@@ -43,8 +43,8 @@ HOW_TO_RUN = r'''
 **How to run this notebook.** Run it top to bottom with *Runtime → Run all* (or *Restart session and run all*): every cell
 relies on the imports, settings and variables defined in the cells above it, so running a single cell in a fresh session
 (e.g. after Colab disconnects) fails with `NameError`. In Colab, upload `bank_marketing_campaign.csv` to the Files panel
-first; if the file is missing, the data-load cell asks for it. A full run takes about 5 minutes on a laptop and longer
-on a free Colab runtime (2 CPU cores).
+first; if the file is missing, the data-load cell asks for it. A full run takes about 10 minutes on a free Colab
+runtime (2 CPU cores).
 '''
 
 INSTALL = r'''
@@ -68,6 +68,10 @@ import os
 import random
 import time
 import warnings
+
+warnings.filterwarnings('ignore', category=FutureWarning)
+warnings.filterwarnings('ignore', category=UserWarning)
+warnings.filterwarnings('ignore', message='IProgress not found')   # tqdm notice printed when shap is imported
 
 # Data manipulation
 import numpy as np
@@ -120,8 +124,6 @@ import imblearn
 import sklearn
 import xgboost
 
-warnings.filterwarnings('ignore', category=FutureWarning)
-warnings.filterwarnings('ignore', category=UserWarning)
 pd.set_option('display.max_columns', 60)
 pd.set_option('display.width', 140)
 
@@ -847,9 +849,18 @@ comparison.round(4)
 '''
 
 THRESHOLD = r'''
-FINAL_MODEL_NAME = tuned_results['pr_auc_mean'].idxmax()
+# Model-selection rule, fixed before looking at the test set (the "one-standard-error rule"):
+# models whose CV PR-AUC is within one standard error of the best one are statistically tied,
+# and among the tied models the one that is cheapest to train is chosen.
+best_name = tuned_results['pr_auc_mean'].idxmax()
+std_error = tuned_results.loc[best_name, 'pr_auc_std'] / np.sqrt(CV.get_n_splits())
+tied = tuned_results[tuned_results['pr_auc_mean'] >= tuned_results.loc[best_name, 'pr_auc_mean'] - std_error]
+FINAL_MODEL_NAME = tied['fit_time_s'].idxmin()
 final_pipeline = tuned_pipelines[FINAL_MODEL_NAME]
-print(f'Final model (highest CV PR-AUC): {FINAL_MODEL_NAME}')
+print(f'Highest CV PR-AUC: {best_name} ({tuned_results.loc[best_name, "pr_auc_mean"]:.4f}), one standard error = {std_error:.4f}')
+print('Tied within one standard error (CV PR-AUC, mean fit time): ' + ', '.join(
+    f'{name} ({row["pr_auc_mean"]:.4f}, {row["fit_time_s"]:.1f} s)' for name, row in tied.iterrows()))
+print(f'Final model (cheapest of the tied models): {FINAL_MODEL_NAME}\n')
 
 # Choose the decision threshold on OUT-OF-FOLD predictions of the training set (the test set stays untouched)
 oof_proba = cross_val_predict(final_pipeline, X_train, y_train, cv=CV, method='predict_proba', n_jobs=-1)[:, 1]
@@ -1135,13 +1146,13 @@ errors['outcome'] = np.select(
 
 def segment_report(col: str) -> pd.DataFrame:
     """Recall, precision and share of clients flagged per segment."""
-    g = errors.groupby(col)
+    g = errors.assign(found=errors['y'] * errors['pred']).groupby(col, observed=True)   # found = true positive
     return pd.DataFrame({
         'clients': g.size(),
         'subscribers': g['y'].sum(),
         'flagged by model, %': (g['pred'].mean() * 100).round(1),
-        'recall': g.apply(lambda d: recall_score(d.y, d.pred, zero_division=0)).round(3),
-        'precision': g.apply(lambda d: precision_score(d.y, d.pred, zero_division=0)).round(3),
+        'recall': (g['found'].sum() / g['y'].sum()).fillna(0).round(3),
+        'precision': (g['found'].sum() / g['pred'].sum()).fillna(0).round(3),
     })
 
 

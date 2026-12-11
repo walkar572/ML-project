@@ -22,17 +22,18 @@ most subscribers.
 |---|---|
 | Main metric | PR-AUC (the classes are imbalanced, so accuracy is not used) |
 | Models compared | baseline, Logistic Regression, Random Forest, XGBoost, all tuned with the same 5-fold CV and pipeline |
-| Final model | tuned Random Forest (tied with XGBoost on CV) |
-| Test PR-AUC / ROC-AUC | 0.484 / 0.814 (baseline PR-AUC 0.113) |
-| At the chosen threshold | finds 63% of subscribers while calling 17% of clients |
-| Stability over 5 seeds | test PR-AUC 0.472 +- 0.012 |
+| Final model | tuned XGBoost (tied with Random Forest on CV; chosen by the one-standard-error rule as the cheaper model) |
+| Test PR-AUC / ROC-AUC | 0.489 / 0.809 (baseline PR-AUC 0.113) |
+| At the chosen threshold | finds 64% of subscribers while calling 18% of clients |
+| Stability over 5 seeds | test PR-AUC 0.472 +- 0.013 |
 
 The call `duration` is excluded because it is only known after the call (target leakage).
 
 ## How to run
 
-**Google Colab:** upload the notebook and `bank_marketing_campaign.csv`, then *Runtime -> Run all*. Missing packages are installed
-by the first code cell.
+**Google Colab:** upload the notebook and `bank_marketing_campaign.csv`, then *Runtime -> Run all* (about 10 minutes on a free
+runtime). Missing packages are installed by the first code cell. The executed notebook was produced with Colab's library versions
+(`requirements.txt`).
 
 **Locally** (Python 3.13):
 
@@ -44,6 +45,8 @@ jupyter nbconvert --to notebook --execute Bank_Marketing_Project_Serhii_Shevchen
 ```
 
 A full run takes about 5 minutes on an 8-core laptop. All random seeds are fixed (`SEED = 42`), so the results are reproducible.
+Newer library versions also run without errors; the numbers of the final XGBoost model stay the same, only the Random Forest
+rows of the comparison tables change slightly.
 
 To regenerate the notebook from the template: `python scripts/build_notebook.py Bank_Marketing_Project_Serhii_Shevchenko.ipynb`
 (this writes the notebook without outputs; execute it afterwards).

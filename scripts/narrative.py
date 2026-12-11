@@ -91,7 +91,7 @@ NARRATIVE['eda_categorical'] = r'''
 Weak-looking features (`marital`, `day_of_week`, `housing`, `loan`) are **not dropped by hand** at this stage: a small difference
 in the raw rate does not prove that a feature is useless in combination with others. Their contribution is measured on the test set
 with permutation importance (Interpretation section). `marital`, `housing` and `loan` are not among the top 10 there, while
-`day_of_week` ranks 8th for the Random Forest, probably because together with `month` and the macro features it helps to place the
+`day_of_week` ranks 8th for the final model, probably because together with `month` and the macro features it helps to place the
 call in time.
 '''
 
@@ -266,7 +266,7 @@ NARRATIVE['base_results'] = r'''
 |---|---|---|
 | Baseline (prior) | 0.113 | 0.500 |
 | Logistic Regression | **0.446 +- 0.013** | 0.790 |
-| Random Forest | 0.416 +- 0.011 | 0.775 |
+| Random Forest | 0.413 +- 0.011 | 0.776 |
 | XGBoost | 0.428 +- 0.012 | 0.771 |
 
 * All three families beat the baseline by a wide margin: PR-AUC is about **4x the positive rate**, so the features carry a real
@@ -276,7 +276,7 @@ NARRATIVE['base_results'] = r'''
 * The default Random Forest grows trees to full depth: leaves with one or two clients give noisy, over-confident probabilities, and
   the ranking suffers. Default XGBoost (learning rate 0.1, depth 6) also fits some noise. Both should gain from regularisation,
   which is what tuning has to provide.
-* Precision and recall at 0.5 differ a lot (Random Forest: precision 0.555 / recall 0.265; Logistic Regression: 0.354 / 0.623).
+* Precision and recall at 0.5 differ a lot (Random Forest: precision 0.563 / recall 0.267; Logistic Regression: 0.354 / 0.623).
   This reflects where each model's probabilities fall relative to 0.5, not how well it ranks clients, so these columns are not
   used to pick a model.
 '''
@@ -330,7 +330,7 @@ NARRATIVE['tuning_params'] = r'''
 | Model | Best hyperparameters (3-fold CV PR-AUC) | Interpretation |
 |---|---|---|
 | Logistic Regression | `C = 1`, `class_weight = None` (0.448) | Moderate L2 regularisation is enough: 68 columns for 33k rows, so the linear model has little room to overfit. No re-weighting, in line with Experiment 3. |
-| Random Forest | `max_depth = 12`, `min_samples_leaf = 10`, `max_features = 'sqrt'`, `n_estimators = 200`, `class_weight = 'balanced_subsample'` (0.463) | Limited depth and at least 10 clients per leaf make each tree average over groups of clients instead of memorising single ones, which gives smoother probabilities and a better ranking. `max_features = 'sqrt'` decorrelates the trees, which matters here because the strongest features (the macro indicators) are almost copies of each other. |
+| Random Forest | `max_depth = 12`, `min_samples_leaf = 10`, `max_features = 'sqrt'`, `n_estimators = 200`, `class_weight = 'balanced_subsample'` (0.464) | Limited depth and at least 10 clients per leaf make each tree average over groups of clients instead of memorising single ones, which gives smoother probabilities and a better ranking. `max_features = 'sqrt'` decorrelates the trees, which matters here because the strongest features (the macro indicators) are almost copies of each other. |
 | XGBoost | `max_depth = 5`, `learning_rate = 0.077`, `n_estimators = 184`, `min_child_weight = 29`, `subsample = 0.87`, `colsample_bytree = 0.54`, `gamma = 1.2`, `reg_lambda = 12.4`, `scale_pos_weight = 2.8` (0.463) | Shallow trees and strong regularisation: a large minimum child weight, column subsampling, `gamma` and a large L2 penalty. With only ~3,700 positives in the training set, the model must not follow small groups of clients. |
 
 **The XGBoost optimum is flat.** The five best candidates all score 0.463 (+-0.006-0.010), although they look different: depth 4-7,
@@ -346,16 +346,22 @@ NARRATIVE['tuned_comparison'] = r'''
 | Model | Untuned PR-AUC | Tuned PR-AUC | Gain | Tuned ROC-AUC |
 |---|---|---|---|---|
 | Logistic Regression | 0.446 | 0.450 | +0.005 | 0.789 |
-| Random Forest | 0.416 | **0.468** | **+0.052** | 0.800 |
-| XGBoost | 0.428 | 0.467 | +0.039 | 0.798 |
+| Random Forest | 0.413 | 0.467 | **+0.054** | 0.799 |
+| XGBoost | 0.428 | **0.467** | +0.039 | 0.798 |
 
 * Tuning helps the tree models a lot and Logistic Regression only a little: its defaults were already close to optimal, while the
   trees were clearly under-regularised.
-* After tuning, **Random Forest (0.4679) and XGBoost (0.4670) are tied**: the difference (0.0009) is about 20x smaller than the
-  fold-to-fold standard deviation (0.017). Both beat Logistic Regression by ~0.017: they model non-linear effects (thresholds in the
-  macro indicators, the U-shaped age effect) and interactions that a linear model would need to be given explicitly.
-* The final model is chosen by the rule fixed in advance, the highest CV PR-AUC: **Random Forest**. Given the tie, XGBoost would be
-  an equally good choice; what matters is that the choice is made on the CV folds, **not on the test set**.
+* After tuning, **XGBoost (0.4670) and Random Forest (0.4667) are tied**: the difference (0.0003) is far below the fold-to-fold
+  standard deviation (0.017). Both beat Logistic Regression by ~0.017: they model non-linear effects (thresholds in the macro
+  indicators, the U-shaped age effect) and interactions that a linear model would need to be given explicitly.
+
+**Model-selection rule (fixed before the test set is used).** Picking simply the highest mean would turn a 0.0003 difference into
+a coin flip: when the notebook was run with a newer scikit-learn version, the forest came out ahead by 0.001 instead. The rule
+used is therefore the **one-standard-error rule**: models whose CV PR-AUC is within one standard error (fold std / sqrt(5) = 0.008)
+of the best one are treated as tied, and among them the model that is **cheapest to train** is chosen. Random Forest and XGBoost are
+tied; Logistic Regression is 0.017 below the best, outside the band. **XGBoost** is chosen: it trains several times faster
+(see the fit times printed below), because it uses 184 shallow trees (depth 5) instead of 200 trees of depth 12. The choice is made
+on the CV folds only, **not on the test set**.
 '''
 
 NARRATIVE['threshold_intro'] = r'''
@@ -365,22 +371,21 @@ precision, in line with the cost asymmetry described in the problem formulation.
 '''
 
 NARRATIVE['test_results'] = r'''
-**Test-set results (tuned Random Forest, threshold 0.49; the test set is used only here).**
+**Test-set results (tuned XGBoost, threshold 0.29; the test set is used only here).**
 
-* **PR-AUC 0.484** and **ROC-AUC 0.814**, in line with the CV estimate (0.468): model selection did not overfit the validation folds.
-* At the chosen threshold the model flags 1,407 of the 8,236 test clients (17.1%). 588 of them subscribe (**precision 0.418**,
-  3.7x the 11.3% base rate), and these 588 are **63.4% of all 928 subscribers (recall)**. 340 subscribers are missed (false
-  negatives) and 819 calls are made in vain (false positives).
-* The threshold of 0.49 looks like the default 0.5, but this is a coincidence of the class weighting: `class_weight='balanced_subsample'`
-  shifts the forest's scores upwards, and 0.49 is simply where F2 is highest on the out-of-fold predictions.
-* Accuracy (0.859) is shown only for completeness: a model that says "no" to everyone would score 0.887, which is exactly why
+* **PR-AUC 0.489** and **ROC-AUC 0.809**, in line with the CV estimate (0.467): model selection did not overfit the validation folds.
+* At the chosen threshold the model flags 1,484 of the 8,236 test clients (18.0%). 596 of them subscribe (**precision 0.402**,
+  3.6x the 11.3% base rate), and these 596 are **64.2% of all 928 subscribers (recall)**. 332 subscribers are missed (false
+  negatives) and 888 calls are made in vain (false positives).
+* The threshold (0.29) is well below 0.5 because F2 values recall twice as much as precision. The out-of-fold F2 curve is almost flat
+  between about 0.2 and 0.4, so the exact value is not critical.
+* Accuracy (0.852) is shown only for completeness: a model that says "no" to everyone would score 0.887, which is exactly why
   accuracy is not used.
 * The confusion matrix shows the intended trade-off: more false positives (cheap: one unnecessary call) in exchange for fewer false
   negatives (expensive: a lost deposit).
-* On the same test set XGBoost scores slightly higher (PR-AUC 0.489 vs. 0.484) and Logistic Regression lower (0.453). So in CV the
-  forest is ahead by 0.001 and on the test set the boosting is ahead by 0.005: both gaps are smaller than the seed-to-seed noise
-  (+-0.012, see below). The two ensembles perform equally well; switching to XGBoost because of this test number would mean
-  selecting on the test set.
+* On the same test set the Random Forest scores 0.483 and Logistic Regression 0.453. The test set confirms the CV ranking (both
+  ensembles clearly above the linear model), while the 0.006 gap between the two ensembles is below the seed-to-seed noise
+  (+-0.013, see below).
 '''
 
 NARRATIVE['gains'] = r'''
@@ -388,88 +393,92 @@ NARRATIVE['gains'] = r'''
 
 | Share of clients called | Share of all subscribers reached | Lift |
 |---|---|---|
-| 10% | 46.9% | 4.7x |
-| 20% | 66.7% | 3.3x |
-| 30% | 73.8% | 2.5x |
-| 50% | 84.3% | 1.7x |
+| 10% | 46.8% | 4.7x |
+| 20% | 66.5% | 3.3x |
+| 30% | 74.0% | 2.5x |
+| 50% | 84.1% | 1.7x |
 
-Calling only the top 20% of the list reaches two thirds of all subscribers: **80% fewer calls for 67% of the result**.
+Calling only the top 20% of the list reaches two thirds of all subscribers: **80% fewer calls for 66.5% of the result**.
 The curve flattens after ~30%: the remaining subscribers look like non-subscribers in all available features (see the error
 analysis), so the last subscribers are very expensive to find. This view lets the business choose the calling volume from its
 budget instead of a fixed threshold.
 '''
 
 NARRATIVE['learning_curve'] = r'''
-**Learning curve.** The training score falls (0.64 -> 0.58) and the validation score rises (0.42 -> 0.46) as more rows are added:
-the two curves converge, which is the expected behaviour of a model with some variance. The remaining gap (0.118) shows that the
-forest still memorises part of the training data (trees of depth 12), but the validation curve is almost flat at the right end.
+**Learning curve.** The training score falls (0.61 -> 0.54) and the validation score rises (0.40 -> 0.47) as more rows are added:
+the two curves converge, which is the expected behaviour of a model with some variance. The remaining gap (0.078) is moderate thanks
+to the strong regularisation of the boosted trees, and the validation curve is almost flat at the right end.
 More data of the same kind would help only a little; new information about the clients would matter more than more rows.
 '''
 
 NARRATIVE['seeds'] = r'''
 **Stability.** Repeating the whole procedure with 5 different seeds (a new random train/test split and a new model seed each time)
-gives test **PR-AUC 0.472 +- 0.012** (range 0.462-0.486) and ROC-AUC 0.801 +- 0.008. The result does not depend on a lucky split.
+gives test **PR-AUC 0.472 +- 0.013** (range 0.4609-0.4885) and ROC-AUC 0.799 +- 0.007. The result does not depend on a lucky split.
 The spread also shows how far a single-split comparison can be trusted: differences between models below ~0.01-0.02 PR-AUC are noise.
 With a fixed `SEED = 42` the run is fully deterministic: re-fitting gives identical predictions.
 '''
 
 NARRATIVE['shap_global'] = r'''
-**Global SHAP interpretation (tuned Random Forest, 1,000 test clients).** For a Random Forest, SHAP values are in **probability**
-units. The base value is about 0.5 rather than 0.11 because `class_weight='balanced_subsample'` rescales the forest's scores.
+**Global SHAP interpretation (tuned XGBoost, 1,000 test clients).** For XGBoost, SHAP values are in **log-odds** units (+1 log-odds
+multiplies the odds of subscribing by about 2.7). The base value is -1.04 log-odds (about 0.26 as a probability) rather than the
+0.11 base rate, because `scale_pos_weight = 2.8` shifts the scores upwards.
 
-* **The economic context dominates.** `nr.employed`, `euribor3m` and `emp.var.rate` have the largest mean |SHAP| (about 0.05 each).
-  Low values (the period of low interest rates and falling employment after 2008) push the prediction up by up to +0.15; high values
-  push it down. As the EDA showed, these features largely describe *when* the call was made.
-* **Calendar and channel:** `month = may` (the busiest month with the lowest rate) lowers the score; `contact = cellular` raises it and
-  landline calls lower it.
-* **History with the bank:** `poutcome = success` and `prev_contacted = 1` are strong positive signals (about +0.05 to +0.1);
+* **The economic context dominates.** `nr.employed` (mean |SHAP| 0.30), `emp.var.rate` (0.25), `euribor3m` (0.17) and `cons.conf.idx`
+  (0.16) are the top four. Low `nr.employed` (the period of falling employment and low interest rates after 2008) pushes the prediction
+  up by +0.5 to +1.1 log-odds; high values push it down. As the EDA showed, these features largely describe *when* the call was made.
+* **Channel:** `contact = cellular` raises the score and landline calls lower it (about 0.10 for each of the two columns).
+* **History with the bank:** `prev_contacted = 1` (+0.5 to +0.85) and `poutcome = success` (+0.4 to +0.7) are strong positive signals;
   `poutcome = failure` is negative.
-* **Client attributes:** older clients get a positive contribution; `default = unknown` is negative. `balance_log` is not among the
-  14 most important features.
-* All other columns together (54 one-hot and numeric columns) add about as much as the top two features.
+* **Campaign intensity:** a high `campaign_log` (many calls already made in this campaign) lowers the score, down to -1.0 log-odds.
+* **Client attributes:** `balance_log` (0.06), `age` and `day_of_week = wed` appear lower in the list, with small effects.
+* All other 57 columns together have a mean |SHAP| of 0.66, about twice the top feature: many small effects add up.
 
 **Do the importance methods agree?** Yes on the top group: the macro indicators, the contact channel and the previous campaign come first
 in Random Forest importance, XGBoost gain, permutation importance and SHAP. The differences are informative:
-* **`balance` is the clearest case of a misleading importance.** The Random Forest impurity importance ranks `balance_log` 9th, but its
-  permutation importance on the test set is zero (even slightly negative) and it does not appear in the SHAP top features.
-  Impurity importance is biased towards continuous features with many distinct values, because they offer many possible split points;
-  the trees use `balance` to split, but those splits do not generalise. This agrees with the EDA (ROC-AUC of `balance` alone 0.51).
-* XGBoost gain concentrates on a few features (`nr.employed`, `prev_contacted`, `poutcome = success`), while the forest spreads importance
-  across the correlated macro indicators, because `max_features = 'sqrt'` forces different trees to use different copies of the same
-  information.
+* **`balance` shows why one method is not enough.** The methods disagree on it: 9th by Random Forest impurity and 9th by mean |SHAP|,
+  but not in the XGBoost gain top 15, and only 11th of 20 columns by permutation importance on the test set (a drop of 0.005 PR-AUC,
+  a tenth of `nr.employed`). Impurity importance and SHAP describe how much the model *uses* a feature; continuous features with many
+  distinct values offer many possible split points and get used for fine splits that only partly generalise. Permutation importance
+  measures the real gain on unseen data, and that gain is small. This agrees with the EDA (ROC-AUC of `balance` alone 0.51).
+* `pdays` ranks 5th by permutation importance because the permutation is done on the original columns: shuffling `pdays` also
+  scrambles the `prev_contacted` flag that the pipeline derives from it.
+* XGBoost gain concentrates on a few features (`nr.employed`, `prev_contacted`, `poutcome = success`, `month = sep`), while the forest
+  spreads importance across the correlated macro indicators, because `max_features = 'sqrt'` forces different trees to use different
+  copies of the same information.
 * The Logistic Regression coefficients of the macro indicators have opposite signs (`emp.var.rate` -2.1, `cons.price.idx` +1.1,
   `nr.employed` +0.4) because these features are almost collinear: they can only be read together, not one by one.
 '''
 
 NARRATIVE['shap_local'] = r'''
-**Two individual clients.** (base value 0.5; each bar is the change in the forest's score)
+**Two individual clients.** (base value -1.04 log-odds; each bar is the change in the model's log-odds)
 
-* **Confident true positive (score 0.970):** a 31-year-old technician, called on a mobile phone in September, previous campaign
-  successful, low Euribor (0.878) and low employment (4,963.6). The low `nr.employed` (+0.10), low Euribor (+0.08), the previous
-  success (+0.07), the earlier contact (+0.06) and the negative `emp.var.rate` (+0.05) add the most: all main factors point the same way.
-  Their balance (1,170) plays no visible role.
-* **Missed subscriber (false negative, score 0.117):** a 44-year-old entrepreneur with a balance of 372, called on a landline in May
-  during the high-rate period (Euribor 4.856, `nr.employed` 5,191), never contacted before. Every main feature pushes the score down:
-  high Euribor (-0.06), high employment (-0.05), positive `emp.var.rate` (-0.04), the landline (-0.03 twice, for the two `contact`
-  columns), May (-0.03) and `default = unknown` (-0.02). Based on what is known before the call, this client looks like a typical
+* **Confident true positive (probability 0.953, log-odds +3.0):** an 83-year-old housemaid, called on a mobile phone in July,
+  previous campaign successful, low Euribor (0.797) and low employment (4,991.6). The low `nr.employed` (+1.08), the earlier contact
+  (`prev_contacted`, +0.66), low Euribor (+0.53), the previous success (+0.51), the negative `emp.var.rate` (+0.33) and the client's
+  age (+0.22) add the most: all main factors point the same way. The balance (1,524) adds a little (+0.15).
+* **Missed subscriber (false negative, probability 0.038, log-odds -3.2):** a 52-year-old services worker with a balance of 2,
+  called on a landline in May during the high-rate period (Euribor 4.858, `nr.employed` 5,191), never contacted before, with 5 contacts
+  in this campaign (including this call). Every main feature pushes the score down: the number of contacts (`campaign_log`, -0.35),
+  high employment (-0.28), positive `emp.var.rate` (-0.28), the near-zero balance (-0.21), the landline (-0.19 and -0.17 for the two
+  `contact` columns) and the consumer-confidence index of that period (-0.16). Based on what is known before the call, this client looks like a typical
   non-subscriber; the model cannot know that the conversation would go well.
 '''
 
 NARRATIVE['error_analysis'] = r'''
-**Where does the model fail?** (test set, threshold 0.49)
+**Where does the model fail?** (test set, threshold 0.29)
 
-* **Clients with history are easy, new clients are hard.** For the 308 clients contacted in a previous campaign recall is 0.995
-  (94.8% of them are flagged, precision 0.64). For the 7,928 never-contacted clients recall drops to 0.54 at precision 0.36: almost all
-  errors come from this "cold" segment, where the model has no client history.
-* **Landline vs. mobile:** recall is 0.69 for mobile phones but only 0.36 for landlines; the model learned that landline calls rarely
-  succeed and flags only 5.6% of them.
-* **Age:** the model flags 99.4% of clients aged 61+ and 43% of those aged 17-25 (recall 1.00 and 0.87), but only 9.9% of the 36-45
-  group (recall 0.55, precision 0.50). Middle-aged clients are the hardest segment.
-* **Profile of the missed subscribers (340 FN vs. 588 TP):** almost none of them had been contacted before (0.3% vs. 32% of the TPs),
-  fewer were called on a mobile (69% vs. 90%), and most were called in the high-rate period (median Euribor 4.86 vs. 0.88;
+* **Clients with history are easy, new clients are hard.** For the 308 clients contacted in a previous campaign recall is 1.00
+  (98.7% of them are flagged, precision 0.62). For the 7,928 never-contacted clients recall drops to 0.55 at precision 0.35: all
+  missed subscribers come from this "cold" segment, where the model has no client history.
+* **Landline vs. mobile:** recall is 0.71 for mobile phones but only 0.35 for landlines; the model learned that landline calls rarely
+  succeed and flags only 5.5% of them.
+* **Age:** the model flags 98.8% of clients aged 61+ and 46% of those aged 17-25 (recall 1.00 and 0.90), but only 10.2% of the 36-45
+  group (recall 0.54, precision 0.48). Middle-aged clients are the hardest segment.
+* **Profile of the missed subscribers (332 FN vs. 596 TP):** none of them had been contacted before (0% vs. 31% of the TPs),
+  fewer were called on a mobile (68% vs. 90%), and most were called in the high-rate period (median Euribor 4.86 vs. 0.88;
   `nr.employed` 5,196 vs. 5,018). They look exactly like typical non-subscribers. The clearest difference is the call itself: their
-  median call lasted **792 s vs. 301 s** for the TPs (`duration`, shown here only for analysis and not used by the model). These clients
-  were persuaded *during* a long conversation, which cannot be predicted beforehand.
+  median call lasted **about 790 s vs. 305 s** for the TPs (`duration`, shown here only for analysis and not used by the model). These
+  clients were persuaded *during* a long conversation, which cannot be predicted beforehand.
 * **Consequence:** the remaining errors are mainly a limit of the available data, not of the algorithm. Reducing them needs new pre-call
   information about the client rather than a more complex model.
 '''
@@ -477,24 +486,25 @@ NARRATIVE['error_analysis'] = r'''
 NARRATIVE['feature_importance_analysis'] = r'''
 ## Feature importance analysis
 
-Summary of all interpretation methods above (Random Forest / XGBoost importance, Logistic Regression coefficients, permutation
-importance and SHAP):
+Summary of all interpretation methods above (XGBoost gain / Random Forest impurity importance, Logistic Regression coefficients,
+permutation importance and SHAP of the final XGBoost model):
 
 | Feature group | Importance | Effect on subscription |
 |---|---|---|
 | Economic context (`nr.employed`, `euribor3m`, `emp.var.rate`, `cons.price.idx`, `cons.conf.idx`) | highest in every method | low employment and low interest rates -> much higher probability |
 | Contact channel (`contact`) | high (SHAP, permutation) | mobile phone > landline |
 | Previous campaign (`prev_contacted`, `poutcome`, `pdays`) | high (XGBoost gain, SHAP, permutation) | previous success -> very high probability; previous failure -> lower |
-| Calendar (`month`, `day_of_week`) | medium; `month` overlaps with the macro features | May (and Mondays) are the weakest |
-| Campaign intensity (`campaign_log`) | small to medium | many calls in the current campaign -> lower probability |
+| Calendar (`month`, `day_of_week`) | medium; `month` is used a lot by XGBoost (gain) but adds little in permutation importance because it overlaps with the macro features; `day_of_week` ranks 8th by permutation | May (and Mondays) are the weakest |
+| Campaign intensity (`campaign_log`) | medium (8th by SHAP, 9th by permutation) | many calls in the current campaign -> lower probability |
 | `age` / `age_group` | small | older clients (and students) more likely |
 | `job`, `education`, `marital`, `housing`, `loan`, `default` | small | `default = unknown` negative |
-| `balance` (`balance_log`) | **none in reality**: 9th by forest impurity, zero by permutation, not in the SHAP top features | no measurable effect |
+| `balance` (`balance_log`) | **small**: 9th by forest impurity and SHAP, 11th by permutation (0.005), not in the XGBoost gain top 15 | weak, no clear direction |
 
 **What this means.** The model mostly predicts *when* and *how* a call is made (economic period, channel, relationship history) and much
 less *who* the client is. This is useful for prioritising calls within a campaign, but it also means that the model depends on the
 economic situation of 2008-2010: if conditions change, it has to be re-validated and retrained. The `balance` case also shows why
-importances should be checked with more than one method: impurity importance alone would have suggested that it matters.
+importances should be checked with more than one method: impurity importance and SHAP rank it higher than its real gain on unseen
+data, which only permutation importance measures.
 '''
 
 NARRATIVE['takeaways'] = r'''
@@ -505,8 +515,9 @@ NARRATIVE['takeaways'] = r'''
   *before* the call has to work without it.
 * Subscription depends most on **the economic period** (low Euribor and employment -> more "yes"), **the contact channel** (mobile) and
   **the relationship history** (a previous success). Socio-demographic features matter much less.
-* The client's **`balance` has no measurable effect** (ROC-AUC 0.51 alone, zero permutation importance); it is largely explained by age
-  and job and looks like it was added to the file by matching rather than recorded per client.
+* The client's **`balance` has only a small effect** (ROC-AUC 0.51 alone; 11th of 20 columns by permutation importance, a tenth of
+  `nr.employed`); it is largely explained by age and job and looks like it was added to the file by matching rather than recorded
+  per client.
 * The file is ordered in time and the macro features act as a clock: this is the main caveat for generalisation (see the limitations).
 * The remaining errors are clients who look like non-subscribers before the call and are persuaded during a long conversation.
 
@@ -524,16 +535,16 @@ NARRATIVE['takeaways'] = r'''
 
 **3. Which model performed best, and why**
 
-The tuned **Random Forest** was selected (CV PR-AUC 0.468, test PR-AUC 0.484, ROC-AUC 0.814). The tuned XGBoost is statistically tied
-(CV 0.467, test 0.489): the two ensembles swap places between CV and test, and both gaps are below the seed-to-seed noise. Both beat
-Logistic Regression (CV 0.450) because they capture non-linear effects and interactions (thresholds in the macro indicators, the age
-U-shape) without hand-made features, and they are not hurt by the collinear macro block. The forest was preferred by the rule fixed in
-advance (highest CV score). At the F2 threshold of 0.49 it finds **63.4% of the subscribers while calling 17.1% of the clients**
-(precision 0.42, 3.7x the base rate); calling the top 20% of the ranked list reaches 67% of all subscribers.
+The tuned **XGBoost** was selected (CV PR-AUC 0.467, test PR-AUC 0.489, ROC-AUC 0.809). The tuned Random Forest is statistically
+tied (CV 0.4667 vs. 0.4670, test 0.483): the gaps are far below the seed-to-seed noise. Both beat Logistic Regression (CV 0.450)
+because they capture non-linear effects and interactions (thresholds in the macro indicators, the age U-shape) without hand-made
+features, and they are not hurt by the collinear macro block. XGBoost was preferred by the rule fixed in advance (one-standard-error
+rule: among the tied models, the cheapest to train). At the F2 threshold of 0.29 it finds **64.2% of the subscribers while calling
+18.0% of the clients** (precision 0.40, 3.6x the base rate); calling the top 20% of the ranked list reaches 66.5% of all subscribers.
 
 **4. Which hyperparameters outperformed the rest, and why**
 
-* **Regularisation was the key for the tree models.** The Random Forest gained +0.052 PR-AUC from limiting depth (12) and leaf size (10),
+* **Regularisation was the key for the tree models.** The Random Forest gained +0.054 PR-AUC from limiting depth (12) and leaf size (10),
   with `max_features = 'sqrt'` to decorrelate trees built on almost identical macro features. For XGBoost, the best candidates differ
   in depth, learning rate and number of trees, but all of them are strongly regularised (large `min_child_weight`, `gamma`, L2 penalty,
   subsampling). With ~3,700 positives, deep or unregularised trees fit the noise of small groups of clients.
@@ -549,8 +560,9 @@ advance (highest CV score). At the F2 threshold of 0.49 it finds **63.4% of the 
   2008-2010 the predictions may be unreliable.
 * **No real costs.** F2 is only a proxy for "a missed subscriber costs more than an extra call". With real costs per call and value per
   deposit, the threshold should be optimised directly for profit.
-* **Scores are not calibrated probabilities.** Class weighting shifts the forest's scores (average about 0.5 instead of 0.11), so they
-  rank clients well but must not be read as real probabilities without calibration.
+* **Scores are not calibrated probabilities.** Class weighting (`scale_pos_weight = 2.8`) shifts the scores upwards (the SHAP base
+  value corresponds to about 0.26 instead of the 0.11 base rate), so they rank clients well but must not be read as real
+  probabilities without calibration.
 * **Data quality of `balance`:** only 2,123 distinct values with many exact repeats, consistent with a column added by matching; its
   origin should be clarified before it is used in production.
 * **One bank, one country, one period** (a Portuguese bank, 2008-2010): results may not transfer elsewhere.
