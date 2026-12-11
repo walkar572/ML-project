@@ -5,9 +5,13 @@ NARRATIVE = {}
 NARRATIVE['problem'] = r'''
 ## Problem formulation
 
-**Business context.** A Portuguese retail bank runs direct-marketing phone campaigns to sell a **term deposit**.
+**Business context.** A Portuguese retail bank runs direct-marketing phone campaigns to sell a **term deposit**. The course dataset
+description states the **business goal** as *"maximize customer lifetime value through optimization of contact center/call center
+costs"* and the **business objective** as *"predict the success of telemarketing calls for selling bank long-term deposits"*.
 Every call costs agent time and can annoy the client; every would-be subscriber who is never called is lost revenue.
-The goal is to **predict, before the call is made, whether a client will subscribe**, so the bank can decide whom to call first.
+The task is therefore to **predict, before the call is made, whether a client will subscribe**, so the bank can decide whom to call
+first and reach the same number of subscribers with fewer calls. The data contains no deposit amounts or client value, so the
+lifetime-value part of the goal cannot be modelled directly; the project addresses the call-centre cost part (see the limitations).
 
 | Question | Answer |
 |---|---|
@@ -26,7 +30,7 @@ positives are rare. A random ranking scores PR-AUC = positive rate (about 0.11):
 predictions, because a missed subscriber is costlier than an extra call. The threshold can later be moved to match real call-centre capacity.
 
 **Realistic setting: no `duration`.** `duration` (length of the call in seconds) is only known **after** the call, and a 0-second call
-always means "no". The dataset description says it should be discarded if the intention is a realistic predictive model.
+always means "no". The original UCI description of the dataset recommends discarding it if the intention is a realistic predictive model.
 It is used only in EDA and in one experiment that measures how much it would inflate the scores (target leakage).
 
 **Data source.** The data come from the *Bank Marketing* dataset of the UCI Machine Learning Repository (version
@@ -38,7 +42,10 @@ doi:10.1016/j.dss.2014.03.001. The course file adds a `balance` column that is n
 NARRATIVE['quick_checks'] = r'''
 **Quick-check observations**
 
-* **41,188 rows x 22 columns**: 11 numeric features, 10 categorical features and the target `y`.
+* **41,188 rows x 22 columns**: 11 numeric features, 10 categorical features and the target `y`. This matches the course description
+  (41,188 rows, 21 features, ordered by date).
+* **One error in the course description:** `default` is described as "Has housing loan?", a copy of the `housing` row. In the original
+  UCI description `default` means "has credit in default?", and it is interpreted that way here.
 * **No `NaN` values**, but missing information is hidden behind the label **`'unknown'`** in 6 columns:
   `default` (8,597 rows = 20.9%), `education` (1,731), `housing` and `loan` (990 each), `job` (330), `marital` (80).
 * **12 fully duplicated rows**: they will be removed.
@@ -520,6 +527,8 @@ NARRATIVE['takeaways'] = r'''
   per client.
 * The file is ordered in time and the macro features act as a clock: this is the main caveat for generalisation (see the limitations).
 * The remaining errors are clients who look like non-subscribers before the call and are persuaded during a long conversation.
+* **For the business goal (lower call-centre costs):** calling clients in the order of the model's score reaches 66.5% of all
+  subscribers with 20% of the calls and 84.1% with half of the calls, so the calling volume can be set from the call-centre budget.
 
 **2. Feature engineering applied and why**
 
@@ -558,7 +567,8 @@ rule: among the tied models, the cheapest to train). At the F2 threshold of 0.29
   model see the same periods in training and test. Performance on a *future* campaign is likely to be lower.
 * **Dependence on the economic context.** The strongest features describe the economy, not the client. Under conditions not seen in
   2008-2010 the predictions may be unreliable.
-* **No real costs.** F2 is only a proxy for "a missed subscriber costs more than an extra call". With real costs per call and value per
+* **No real costs or client value.** F2 is only a proxy for "a missed subscriber costs more than an extra call". The business goal
+  speaks of customer lifetime value, but the data has no deposit amounts or client value; with real costs per call and value per
   deposit, the threshold should be optimised directly for profit.
 * **Scores are not calibrated probabilities.** Class weighting (`scale_pos_weight = 2.8`) shifts the scores upwards (the SHAP base
   value corresponds to about 0.26 instead of the 0.11 base rate), so they rank clients well but must not be read as real
