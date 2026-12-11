@@ -82,9 +82,17 @@ NARRATIVE['eda_categorical'] = r'''
   period rather than real seasonality of the client.
 * **`contact`**: cellular 14.7% vs. landline telephone 5.2%.
 * **`job`**: students (31.4%) and retirees (25.2%) subscribe most, blue-collar workers least (6.9%): consistent with the U-shaped age effect.
+* **`marital`**: single clients subscribe at 14.0% vs. 10.2% (married) and 10.3% (divorced). This largely repeats the age effect
+  (median age of single clients is 32 vs. 41 for married), so the extra signal is small. The `'unknown'` level has only 80 rows.
 * **`education`**: university degree 13.7% vs. basic.9y 7.8%; the `'unknown'` level converts at 14.5%, above average.
 * **`default`**: `'no'` 12.9% vs. `'unknown'` 5.2%: here `'unknown'` is informative (possibly clients hiding a problem).
 * **`day_of_week`, `housing`, `loan`**: rates differ by only 1-2 percentage points, so they carry little signal.
+
+Weak-looking features (`marital`, `day_of_week`, `housing`, `loan`) are **not dropped by hand** at this stage: a small difference
+in the raw rate does not prove that a feature is useless in combination with others. Their contribution is measured on the test set
+with permutation importance (Interpretation section). `marital`, `housing` and `loan` are not among the top 10 there, while
+`day_of_week` ranks 8th for the Random Forest, probably because together with `month` and the macro features it helps to place the
+call in time.
 '''
 
 NARRATIVE['eda_bivariate'] = r'''

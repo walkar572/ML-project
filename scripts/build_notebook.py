@@ -39,6 +39,14 @@ def template_cell(nb, index):
 # ----------------------------------------------------------------------------
 # 1. Imports, installation, reproducibility
 # ----------------------------------------------------------------------------
+HOW_TO_RUN = r'''
+**How to run this notebook.** Run it top to bottom with *Runtime → Run all* (or *Restart session and run all*): every cell
+relies on the imports, settings and variables defined in the cells above it, so running a single cell in a fresh session
+(e.g. after Colab disconnects) fails with `NameError`. In Colab, upload `bank_marketing_campaign.csv` to the Files panel
+first; if the file is missing, the data-load cell asks for it. A full run takes about 5 minutes on a laptop and longer
+on a free Colab runtime (2 CPU cores).
+'''
+
 INSTALL = r'''
 # Colab already ships pandas, scikit-learn, xgboost and imbalanced-learn.
 # A package is installed only if it is missing on the current runtime (e.g. `shap`).
@@ -1174,7 +1182,7 @@ def build(output_path: str):
     cells = [
         header, t(1),
         # --- Imports & reproducibility
-        t(2), code(INSTALL), code(IMPORTS), code(SEED_AND_CONFIG),
+        t(2), md(HOW_TO_RUN), code(INSTALL), code(IMPORTS), code(SEED_AND_CONFIG),
         # --- Problem formulation & EDA
         t(7), md(n['problem']),
         t(9), code(LOAD), code(QUICK_INFO), code(DESCRIBE), code(CAT_LEVELS), md(n['quick_checks']),
